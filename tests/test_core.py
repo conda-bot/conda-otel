@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import platform
 import subprocess
 import sys
 import time
@@ -9,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
+import conda
 import pluggy
 import pytest
 from conda.plugins import hookimpl
@@ -302,6 +304,28 @@ def test_no_providers_is_falsy_and_does_nothing() -> None:
     assert not dispatcher
     dispatcher.emit(Event(INSTALL_SUCCESS))
     assert dispatcher.flush() == {}
+
+
+def test_core_resource_attributes_are_exported(in_memory: Provider) -> None:
+    """Core exports runtime values without changing the provider attributes."""
+    attributes = {"foo": "bar", "conda.version": "provider version"}
+    original = attributes.copy()
+    in_memory.resource_attributes = attributes
+    dispatcher = Dispatcher([in_memory])
+    dispatcher.emit(Event(INSTALL_SUCCESS))
+    dispatcher.flush()
+
+    (record,) = in_memory.exporter.get_finished_logs()
+    resource = record.resource.attributes
+    assert isinstance(resource["os.type"], str)
+    assert resource["os.type"] == platform.system()
+    assert isinstance(resource["os.version"], str)
+    assert resource["os.version"] == platform.release()
+    assert isinstance(resource["conda.version"], str)
+    assert resource["conda.version"] == conda.__version__
+    # Adding runtime values must preserve unrelated provider attributes.
+    assert resource["foo"] == "bar"
+    assert attributes == original
 
 
 def test_global_logger_provider_is_not_used(in_memory: Provider) -> None:
