@@ -13,7 +13,7 @@ from conda.base.context import context
 from conda.exceptions import InvalidMatchSpec, PackagesNotFoundInChannelsError
 from conda.models.match_spec import MatchSpec
 
-from conda_otel.core import Dispatcher, Event, load_providers
+from conda_otel.core import Dispatcher, Event, load_providers, redact_channel
 from conda_otel.events import Command, Outcome, event_name
 
 if TYPE_CHECKING:
@@ -23,6 +23,9 @@ if TYPE_CHECKING:
     from conda.plugins.types import CondaExceptionEvent
 
 logger = logging.getLogger(__name__)
+
+# Keep raw package specs out of telemetry.
+PACKAGE_NAME: re.Pattern[str] = re.compile(r"[a-z0-9_.-]+")
 
 
 @dataclass
@@ -62,11 +65,7 @@ def package_names(specs: list[Any]) -> list[str] | None:
         except InvalidMatchSpec:
             return None
         name = spec.get_exact_value("name")
-        if (
-            spec.get_raw_value("url")
-            or not name
-            or not re.fullmatch(r"[a-z0-9_.-]+", name)
-        ):
+        if spec.get_raw_value("url") or not name or not PACKAGE_NAME.fullmatch(name):
             return None
         names.add(name)
     return sorted(names)
@@ -96,7 +95,7 @@ def capture_command(command: str) -> None:
         ):
             request.active = True
             # Both events use the configured channels.
-            request.channels = list(context.channels)
+            request.channels = [redact_channel(channel) for channel in context.channels]
     except Exception:
         logger.debug("Telemetry capture is off: it failed to start.", exc_info=True)
         clear_request()
@@ -162,7 +161,7 @@ def report_error(event: CondaExceptionEvent) -> None:
                     "channel_priority": str(context.channel_priority),
                     "requested_packages": request.requested_names,
                     "missing_packages": missing,
-                    "exception_name": event.exc_type.__name__,
+                    "exception_name": PackagesNotFoundInChannelsError.__name__,
                 },
             )
         )
